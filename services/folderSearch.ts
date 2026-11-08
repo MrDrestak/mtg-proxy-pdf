@@ -41,7 +41,8 @@ function isSupportedImageFile(filename: string): boolean {
 export async function folderSearchCards(
   cardNames: string[],
   dirHandle: any,
-  onProgress?: (current: number, total: number) => void
+  onProgress?: (current: number, total: number) => void,
+  fixCorners: boolean = true
 ): Promise<SearchResult> {
   const result: SearchResult = {
     processed: cardNames.length,
@@ -128,7 +129,7 @@ export async function folderSearchCards(
 
           // Process image with black corners
           const processedDataUrl = await processCardImageWithBlackCorners(dataUrl, {
-            fixWhiteCorners: true,
+            fixWhiteCorners: fixCorners,
             foilMode: false,
             deepBlackThreshold: 0,
             boostContrast: false

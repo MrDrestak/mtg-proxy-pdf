@@ -30,7 +30,8 @@ export function isValidFileSize(file: File): boolean {
  */
 export async function processImageFile(
   file: File,
-  applyProcessing: boolean = true
+  applyProcessing: boolean = true,
+  fixCorners: boolean = true
 ): Promise<{ card: CardImage; error?: string }> {
   // Validate type
   if (!isValidImageFile(file)) {
@@ -52,10 +53,10 @@ export async function processImageFile(
     // Convert file to data URL
     const dataUrl = await fileToDataUrl(file);
 
-    // Process the image (black corners by default)
+    // Process the image (black corners only if the Print tab toggle is on)
     const processedDataUrl = applyProcessing
       ? await processCardImageWithBlackCorners(dataUrl, {
-          fixWhiteCorners: true,
+          fixWhiteCorners: fixCorners,
           foilMode: false,
           deepBlackThreshold: 0,
           boostContrast: false
@@ -91,7 +92,8 @@ export async function processImageFile(
 export async function processMultipleImageFiles(
   files: File[],
   existingCardsCount: number = 0,
-  applyProcessing: boolean = true
+  applyProcessing: boolean = true,
+  fixCorners: boolean = true
 ): Promise<{
   cards: CardImage[];
   errors: string[];
@@ -110,7 +112,7 @@ export async function processMultipleImageFiles(
 
   // Process files up to limit
   for (let i = 0; i < Math.min(files.length, remainingSlots); i++) {
-    const { card, error } = await processImageFile(files[i], applyProcessing);
+    const { card, error } = await processImageFile(files[i], applyProcessing, fixCorners);
     if (error) {
       errors.push(error);
     } else if (card) {

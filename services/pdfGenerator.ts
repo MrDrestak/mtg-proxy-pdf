@@ -9,7 +9,8 @@ export const generatePDF = async (
   scaleY: number = 1.0,
   paperFormat: PaperFormat = 'a4',
   foilMode: boolean = false,
-  includeCardBack: boolean = false
+  includeCardBack: boolean = false,
+  fillCardBacking: boolean = true
 ) => {
   const paper = PAPER_SIZES[paperFormat];
   const margin = getMargins(paperFormat);
@@ -53,7 +54,9 @@ export const generatePDF = async (
 
       // In regular mode: draw solid black background for the card slot to cover white/transparent corners
       // In FOIL mode: DO NOT draw background so transparency is preserved for holographic shine!
-      if (!foilMode) {
+      // Black slot backing only when "Fondo negro en esquinas" is on; otherwise
+      // transparent or white corners would show as black boxes.
+      if (!foilMode && fillCardBacking) {
         doc.setFillColor(0, 0, 0);
         doc.rect(x, y, CARD.width * scaleX, CARD.height * scaleY, 'F');
       }

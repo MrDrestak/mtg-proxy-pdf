@@ -123,9 +123,23 @@ const App: React.FC = () => {
     }
   };
 
+  // Re-process Print tab cards from their originals so the toggle applies to them too
+  const reprocessPrintCards = async (enabled: boolean) => {
+    if (printCards.length === 0) return;
+    const opts: ImageProcessOptions = { ...currentProcessOptions, fixWhiteCorners: enabled };
+    const updated: CardImage[] = [];
+    for (const card of printCards) {
+      const source = card.originalDataUrl || card.dataUrl;
+      const newUrl = await processCardImageWithBlackCorners(source, opts);
+      updated.push({ ...card, dataUrl: newUrl, originalDataUrl: source });
+    }
+    setPrintCards(updated);
+  };
+
   const toggleFixCorners = async (enabled: boolean) => {
     setFixRoundedCorners(enabled);
     await applyProcessSettings({ fixWhiteCorners: enabled });
+    await reprocessPrintCards(enabled);
   };
 
   const toggleFoilMode = async (enabled: boolean) => {
@@ -196,7 +210,7 @@ const App: React.FC = () => {
     if (cardsToExport.length === 0) return;
     setIsExporting(true);
     try {
-      await generatePDF(pages, scaleX, scaleY, paperFormat, foilMode, includeCardBack);
+      await generatePDF(pages, scaleX, scaleY, paperFormat, foilMode, includeCardBack, fixRoundedCorners);
     } finally {
       setIsExporting(false);
     }
@@ -451,7 +465,8 @@ const App: React.FC = () => {
       const { cards, errors, skipped } = await processMultipleImageFiles(
         files,
         printCards.length,
-        true // Apply black corner processing
+        true, // Apply processing
+        fixRoundedCorners // Black corner fill follows the toggle
       );
 
       // Store validation result and pending cards
@@ -487,7 +502,7 @@ const App: React.FC = () => {
         (window as any).__updateSearchProgress?.(progressPercent, `Procesando: ${current} de ${total} cartas`);
       };
 
-      const result = await folderSearchCards(cardNames, dirHandle, onSearchProgress);
+      const result = await folderSearchCards(cardNames, dirHandle, onSearchProgress, fixRoundedCorners);
 
       // Show search summary
       setSearchSummary(result);
