@@ -39,7 +39,7 @@ export const CARD = {
 // clipped to the card slot. Sized so the Sol Ring scan (~8.7% sides, ~6.5% top and
 // bottom) shows the same black border as the Ghost scan (4.0% sides, 2.9% top).
 // Sides grow 11.3%; top and bottom both grow 8.2% (the top value is reused for bottom).
-export const PRINT_ZOOM = { x: 1.113, y: 1.082 };
+export const PRINT_ZOOM = { x: 1.068, y: 1.049 };
 
 export const GRID = {
   cols: 3,
