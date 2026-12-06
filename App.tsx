@@ -753,7 +753,7 @@ const App: React.FC = () => {
             <div className="bg-gradient-to-br from-slate-900/50 to-blue-900/20 rounded-xl border border-blue-500/20 p-4 sm:p-6">
               <h2 className="text-xl sm:text-2xl font-black text-white mb-6">Mesa de Corte e Impresión</h2>
 
-              {cards.length === 0 ? (
+              {cards.length === 0 && printCards.length === 0 ? (
                 <div className="text-center py-12">
                   <p className="text-slate-400 mb-4">Sube cartas primero desde la Galería</p>
                   <button
@@ -970,7 +970,7 @@ const App: React.FC = () => {
             </div>
 
             {/* Print Card Selector - New Workflow */}
-            {cards.length > 0 && (
+            {(
               <div className="bg-gradient-to-br from-slate-900/50 to-blue-900/20 rounded-xl border border-blue-500/20 p-4 sm:p-6">
                 <div className="flex justify-between items-start mb-4">
                   <div>
