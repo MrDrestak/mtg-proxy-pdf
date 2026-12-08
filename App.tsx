@@ -19,6 +19,7 @@ import FileValidationModal from './components/FileValidationModal';
 import FolderSearchModal from './components/FolderSearchModal';
 import PrintWorkflowInfo from './components/PrintWorkflowInfo';
 import { generatePDF } from './services/pdfGenerator';
+import { generateVinylPDF } from './services/vinylPdfGenerator';
 import { generateSVG } from './services/svgGenerator';
 import { processCardImageWithBlackCorners, ImageProcessOptions } from './services/imageProcessor';
 import { processMultipleImageFiles, openFilePickerDialog } from './services/fileHandler';
@@ -81,6 +82,7 @@ const App: React.FC = () => {
   const [isFolderSearching, setIsFolderSearching] = useState(false);
   const [showPrintWorkflowInfo, setShowPrintWorkflowInfo] = useState(false);
   const [includeCardBack, setIncludeCardBack] = useState(false);
+  const [vinylMode, setVinylMode] = useState(false);
 
   const scaleX = useMemo(() => {
     if (!useCompensation) return 1.0;
@@ -210,7 +212,11 @@ const App: React.FC = () => {
     if (cardsToExport.length === 0) return;
     setIsExporting(true);
     try {
-      await generatePDF(pages, scaleX, scaleY, paperFormat, foilMode, includeCardBack, fixRoundedCorners);
+      if (vinylMode) {
+        await generateVinylPDF(pages, paperFormat, scaleX, scaleY);
+      } else {
+        await generatePDF(pages, scaleX, scaleY, paperFormat, foilMode, includeCardBack, fixRoundedCorners);
+      }
     } finally {
       setIsExporting(false);
     }
@@ -832,6 +838,19 @@ const App: React.FC = () => {
                           <p className="text-xs text-slate-500">Agrega páginas de reverso para impresión doble cara</p>
                         </div>
                       </label>
+
+                      <label className="flex items-center gap-3 p-3 bg-slate-900/50 rounded-lg border border-slate-700 hover:border-blue-500/30 cursor-pointer transition-all">
+                        <input
+                          type="checkbox"
+                          checked={vinylMode}
+                          onChange={(e) => setVinylMode(e.target.checked)}
+                          className="w-4 h-4 rounded accent-blue-500"
+                        />
+                        <div>
+                          <p className="text-sm font-semibold text-slate-300">Vinyl PDF (película transparente)</p>
+                          <p className="text-xs text-slate-500">Separa cartas 3 mm, líneas de corte en los huecos, blancos transparentes. Ignora fondo negro, esquinas y reverso</p>
+                        </div>
+                      </label>
                     </div>
                   </div>
 
@@ -1106,6 +1125,7 @@ const App: React.FC = () => {
         onClose={() => setShowSheetPreview(false)}
         isVisible={showSheetPreview}
         includeCardBack={includeCardBack}
+        vinylMode={vinylMode}
       />
 
       <PrintWorkflowInfo

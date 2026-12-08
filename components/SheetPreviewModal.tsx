@@ -11,6 +11,7 @@ interface SheetPreviewModalProps {
   onClose: () => void;
   isVisible: boolean;
   includeCardBack?: boolean;
+  vinylMode?: boolean;
 }
 
 const SheetPreviewModal: React.FC<SheetPreviewModalProps> = ({
@@ -20,7 +21,8 @@ const SheetPreviewModal: React.FC<SheetPreviewModalProps> = ({
   onExportPDF,
   onClose,
   isVisible,
-  includeCardBack = false
+  includeCardBack = false,
+  vinylMode = false
 }) => {
   const [currentPage, setCurrentPage] = useState(0);
 
@@ -78,11 +80,15 @@ const SheetPreviewModal: React.FC<SheetPreviewModalProps> = ({
           {/* Sheet Grid 3x3 */}
           <div className="mb-8">
             <div className="inline-block border-4 border-gray-800 p-4 bg-white">
-              <div className="grid grid-cols-3 gap-3 bg-gray-100 p-3">
+              <div className={`grid grid-cols-3 gap-3 p-3 ${vinylMode ? 'bg-white' : 'bg-gray-100'}`}>
                 {currentSheetCards.map((card, idx) => (
                   <div
                     key={idx}
                     className="aspect-[63/88] bg-white rounded border border-gray-300 overflow-hidden group relative shadow"
+                    style={vinylMode ? {
+                      backgroundImage: 'conic-gradient(#e5e7eb 25%, #ffffff 0 50%, #e5e7eb 0 75%, #ffffff 0)',
+                      backgroundSize: '16px 16px'
+                    } : undefined}
                   >
                     {card ? (
                       <>
