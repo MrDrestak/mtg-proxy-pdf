@@ -4,8 +4,8 @@ import { PageLayout, CardImage } from '../types';
 import { processVinylCard } from './vinylProcessor';
 
 /**
- * Vinyl PDF: cards separated by VINYL_GAP mm, red cut lines in the centre of each gap
- * (they never touch the art), no black backing, no corner fill, no reverse pages.
+ * Vinyl PDF: cards separated by VINYL_GAP mm, with a red cut outline around each card slot
+ * (the line sits just outside the card border, never on the art), no black backing, no corner fill, no reverse pages.
  * Each card is rebuilt from its original image so earlier black-corner processing is not used.
  */
 export const generateVinylPDF = async (
@@ -55,16 +55,19 @@ export const generateVinylPDF = async (
       doc.addImage(url, 'PNG', x, y, CARD.width * scaleX, CARD.height * scaleY, undefined, 'FAST');
     }
 
-    // 2. Cut lines in the centre of every gap, running the full sheet
+    // 2. Cut outline around every card slot. The line's inner edge sits right on the
+    // card border, so it never overlaps the art. Drawn for all 9 slots so the template shows.
     doc.setDrawColor(220, 38, 38);
     doc.setLineWidth(VINYL_CUT_LINE_WIDTH);
-    for (let k = 0; k <= GRID.cols; k++) {
-      const x = (left + k * pitchX - VINYL_GAP / 2) * scaleX;
-      doc.line(x, 0, x, paper.height);
-    }
-    for (let k = 0; k <= GRID.rows; k++) {
-      const y = (top + k * pitchY - VINYL_GAP / 2) * scaleY;
-      doc.line(0, y, paper.width, y);
+    const half = VINYL_CUT_LINE_WIDTH / 2;
+    for (let cardIdx = 0; cardIdx < GRID.cols * GRID.rows; cardIdx++) {
+      const col = cardIdx % GRID.cols;
+      const row = Math.floor(cardIdx / GRID.cols);
+      const x = (left + col * pitchX) * scaleX - half;
+      const y = (top + row * pitchY) * scaleY - half;
+      const w = CARD.width * scaleX + VINYL_CUT_LINE_WIDTH;
+      const h = CARD.height * scaleY + VINYL_CUT_LINE_WIDTH;
+      doc.rect(x, y, w, h, 'S');
     }
   }
 
