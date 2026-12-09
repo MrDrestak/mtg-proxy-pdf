@@ -19,7 +19,7 @@ import FileValidationModal from './components/FileValidationModal';
 import FolderSearchModal from './components/FolderSearchModal';
 import PrintWorkflowInfo from './components/PrintWorkflowInfo';
 import { generatePDF } from './services/pdfGenerator';
-import { generateVinylPDF } from './services/vinylPdfGenerator';
+import { prepareVinylPages } from './services/vinylPdfGenerator';
 import { generateSVG } from './services/svgGenerator';
 import { processCardImageWithBlackCorners, ImageProcessOptions } from './services/imageProcessor';
 import { processMultipleImageFiles, openFilePickerDialog } from './services/fileHandler';
@@ -187,7 +187,11 @@ const App: React.FC = () => {
   const pages: PageLayout[] = useMemo(() => {
     const result: PageLayout[] = [];
     const pageSize = GRID.cols * GRID.rows;
-    const cardsToUse = printCards.length > 0 ? printCards : cards;
+    // Print order is the one set in "Editar Orden" (the PDF and the preview both use it)
+    const orderedPrint = printCardsOrder.length === printCards.length
+      ? printCardsOrder.map(i => printCards[i]).filter(Boolean)
+      : printCards;
+    const cardsToUse = printCards.length > 0 ? orderedPrint : cards;
 
     for (let i = 0; i < cardsToUse.length; i += pageSize) {
       const pageCards = cardsToUse.slice(i, i + pageSize);
@@ -205,7 +209,28 @@ const App: React.FC = () => {
     }
 
     return result;
-  }, [printCards, cards]);
+  }, [printCards, printCardsOrder, cards]);
+
+  // Pages as the PDF will use them. Modo Vinyl changes the images only, so the preview
+  // runs the same preparation as the export.
+  const [previewPages, setPreviewPages] = useState<PageLayout[]>([]);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  useEffect(() => {
+    if (!showSheetPreview) return;
+    let cancelled = false;
+    setPreviewLoading(true);
+    const run = async () => {
+      const next = vinylMode
+        ? await prepareVinylPages(pages, deepBlackLevel, fixRoundedCorners)
+        : pages;
+      if (!cancelled) {
+        setPreviewPages(next);
+        setPreviewLoading(false);
+      }
+    };
+    run();
+    return () => { cancelled = true; };
+  }, [showSheetPreview, vinylMode, pages, deepBlackLevel, fixRoundedCorners]);
 
   const handleExportPDF = async () => {
     const cardsToExport = printCards.length > 0 ? printCards : cards;
@@ -213,7 +238,9 @@ const App: React.FC = () => {
     setIsExporting(true);
     try {
       if (vinylMode) {
-        await generateVinylPDF(pages, paperFormat, scaleX, scaleY);
+        // Modo Vinyl: only the image changes; the PDF layout is the standard one
+        const vinylPages = await prepareVinylPages(pages, deepBlackLevel, fixRoundedCorners);
+        await generatePDF(vinylPages, scaleX, scaleY, paperFormat, true, includeCardBack, fixRoundedCorners);
       } else {
         await generatePDF(pages, scaleX, scaleY, paperFormat, foilMode, includeCardBack, fixRoundedCorners);
       }
@@ -847,8 +874,8 @@ const App: React.FC = () => {
                           className="w-4 h-4 rounded accent-blue-500"
                         />
                         <div>
-                          <p className="text-sm font-semibold text-slate-300">Vinyl PDF (película transparente)</p>
-                          <p className="text-xs text-slate-500">Separa cartas 3 mm, líneas de corte en los huecos, blancos transparentes. Ignora fondo negro, esquinas y reverso</p>
+                          <p className="text-sm font-semibold text-slate-300">Modo Vinyl (película transparente)</p>
+                          <p className="text-xs text-slate-500">Mejoras de imagen de Modo Holográfico y blancos transparentes. El diseño del PDF es el estándar</p>
                         </div>
                       </label>
                     </div>
@@ -1111,8 +1138,13 @@ const App: React.FC = () => {
       />
 
       <SheetPreviewModal
-        cards={printCards}
-        cardsOrder={printCardsOrder}
+        pages={previewPages}
+        isLoading={previewLoading}
+        paperFormat={paperFormat}
+        scaleX={scaleX}
+        scaleY={scaleY}
+        foilMode={vinylMode || foilMode}
+        fillCardBacking={fixRoundedCorners}
         onEditOrder={() => {
           setShowSheetPreview(false);
           setShowCardManager(true);
@@ -1125,7 +1157,6 @@ const App: React.FC = () => {
         onClose={() => setShowSheetPreview(false)}
         isVisible={showSheetPreview}
         includeCardBack={includeCardBack}
-        vinylMode={vinylMode}
       />
 
       <PrintWorkflowInfo

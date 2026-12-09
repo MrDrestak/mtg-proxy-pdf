@@ -1,54 +1,213 @@
 import React, { useState } from 'react';
 import { ChevronLeft, ChevronRight, Edit2, FileText } from 'lucide-react';
-import { CardImage } from '../types';
-import { PRINT_ZOOM } from '../constants';
+import { PageLayout, CardImage } from '../types';
+import { PaperFormat } from '../constants';
+import { getSheetLayout, getImageRect, GUIDE_LINE_WIDTH, CROP_LINE_WIDTH } from '../services/sheetLayout';
 
+/**
+ * Preview of the printed PDF. Uses the same geometry as the PDF generator (sheetLayout),
+ * so positions, zoom, guides, crop marks and reverse pages match the file.
+ */
 interface SheetPreviewModalProps {
-  cards: CardImage[];
-  cardsOrder: number[];
+  pages: PageLayout[];          // Already prepared exactly as the PDF will use them
+  isLoading?: boolean;
+  paperFormat: PaperFormat;
+  scaleX: number;
+  scaleY: number;
+  foilMode: boolean;            // Effective foil mode (no black backing when true)
+  fillCardBacking: boolean;     // "Fondo negro en esquinas"
+  includeCardBack: boolean;
   onEditOrder: () => void;
   onExportPDF?: () => void;
   onClose: () => void;
   isVisible: boolean;
-  includeCardBack?: boolean;
-  vinylMode?: boolean;
+}
+
+const CARD_BACK_URL = '/card-back.png';
+
+// Position in mm as a percentage of the paper box
+const pct = (mm: number, total: number) => `${(mm / total) * 100}%`;
+// Line thickness in mm, kept at least 1px so it stays visible on screen
+const thick = (mm: number, total: number) => `max(1px, ${(mm / total) * 100}%)`;
+
+interface Side {
+  page: PageLayout;
+  side: 'front' | 'back';
 }
 
 const SheetPreviewModal: React.FC<SheetPreviewModalProps> = ({
-  cards,
-  cardsOrder,
+  pages,
+  isLoading = false,
+  paperFormat,
+  scaleX,
+  scaleY,
+  foilMode,
+  fillCardBacking,
+  includeCardBack,
   onEditOrder,
   onExportPDF,
   onClose,
-  isVisible,
-  includeCardBack = false,
-  vinylMode = false
+  isVisible
 }) => {
-  const [currentPage, setCurrentPage] = useState(0);
+  const [currentIndex, setCurrentIndex] = useState(0);
 
   if (!isVisible) return null;
 
-  const cardsPerSheet = 9;
-  const orderedCards = cardsOrder.map(idx => cards[idx]).filter(Boolean);
-  const totalSheets = Math.ceil(orderedCards.length / cardsPerSheet);
-  // If includeCardBack is enabled, double the total sheets (1 front + 1 back per sheet)
-  const totalPDFPages = includeCardBack ? totalSheets * 2 : totalSheets;
-  const currentSheetCards = orderedCards.slice(
-    currentPage * cardsPerSheet,
-    (currentPage + 1) * cardsPerSheet
+  // Each PDF page: front, plus a reverse page after it when includeCardBack is on
+  const sides: Side[] = pages.flatMap((page): Side[] =>
+    includeCardBack
+      ? [{ page, side: 'front' }, { page, side: 'back' }]
+      : [{ page, side: 'front' }]
   );
+  const totalCards = pages.reduce((n, p) => n + p.cards.filter(Boolean).length, 0);
+  const idx = Math.min(currentIndex, Math.max(0, sides.length - 1));
+  const current = sides[idx];
 
-  // Pad with empty slots to always show 9 positions
-  while (currentSheetCards.length < cardsPerSheet) {
-    currentSheetCards.push(null as any);
-  }
+  const layout = getSheetLayout(paperFormat, scaleX, scaleY);
+  const { paperW, paperH, slots, xs, ys } = layout;
+  const backing = !foilMode && fillCardBacking;
 
-  const handlePrevPage = () => {
-    setCurrentPage(Math.max(0, currentPage - 1));
+  const renderCards = () => {
+    if (!current) return null;
+    return current.page.cards.map((card: CardImage | null, i) => {
+      if (!card) return null;
+      const slot = slots[i];
+      const box = {
+        left: pct(slot.x, paperW),
+        top: pct(slot.y, paperH),
+        width: pct(slot.w, paperW),
+        height: pct(slot.h, paperH)
+      };
+
+      if (current.side === 'back') {
+        return (
+          <img
+            key={`back-${i}`}
+            src={CARD_BACK_URL}
+            alt=""
+            style={{ position: 'absolute', ...box, objectFit: 'fill' }}
+          />
+        );
+      }
+
+      // Front: slot clips the image (zoom stays inside the slot, like the PDF clip)
+      const img = getImageRect(slot, !!card.printZoom);
+      return (
+        <div
+          key={`front-${card.id}-${i}`}
+          title={card.name}
+          style={{
+            position: 'absolute',
+            ...box,
+            overflow: 'hidden',
+            backgroundColor: backing ? '#000' : undefined
+          }}
+        >
+          <img
+            src={card.dataUrl}
+            alt={card.name}
+            style={{
+              position: 'absolute',
+              left: pct(img.x - slot.x, slot.w),
+              top: pct(img.y - slot.y, slot.h),
+              width: pct(img.w, slot.w),
+              height: pct(img.h, slot.h),
+              objectFit: 'fill'
+            }}
+          />
+        </div>
+      );
+    });
   };
 
-  const handleNextPage = () => {
-    setCurrentPage(Math.min(totalSheets - 1, currentPage + 1));
+  const renderGuides = () => {
+    const top0 = ys[0];
+    const top3 = ys[3];
+    const left0 = xs[0];
+    const right3 = xs[3];
+    const gray = '#a0a0a0';
+    const red = '#dc2626';
+
+    return (
+      <>
+        {/* Gray separation lines between cards */}
+        {xs.map((x, i) => (
+          <div
+            key={`gv-${i}`}
+            style={{
+              position: 'absolute',
+              left: pct(x - GUIDE_LINE_WIDTH / 2, paperW),
+              width: thick(GUIDE_LINE_WIDTH, paperW),
+              top: pct(top0, paperH),
+              height: pct(top3 - top0, paperH),
+              backgroundColor: gray
+            }}
+          />
+        ))}
+        {ys.map((y, i) => (
+          <div
+            key={`gh-${i}`}
+            style={{
+              position: 'absolute',
+              top: pct(y - GUIDE_LINE_WIDTH / 2, paperH),
+              height: thick(GUIDE_LINE_WIDTH, paperH),
+              left: pct(left0, paperW),
+              width: pct(right3 - left0, paperW),
+              backgroundColor: gray
+            }}
+          />
+        ))}
+        {/* Red crop marks in the margins */}
+        {xs.flatMap((x, i) => [
+          <div
+            key={`cv-top-${i}`}
+            style={{
+              position: 'absolute',
+              left: pct(x - CROP_LINE_WIDTH / 2, paperW),
+              width: thick(CROP_LINE_WIDTH, paperW),
+              top: '0%',
+              height: pct(top0, paperH),
+              backgroundColor: red
+            }}
+          />,
+          <div
+            key={`cv-bot-${i}`}
+            style={{
+              position: 'absolute',
+              left: pct(x - CROP_LINE_WIDTH / 2, paperW),
+              width: thick(CROP_LINE_WIDTH, paperW),
+              top: pct(top3, paperH),
+              height: pct(paperH - top3, paperH),
+              backgroundColor: red
+            }}
+          />
+        ])}
+        {ys.flatMap((y, i) => [
+          <div
+            key={`ch-left-${i}`}
+            style={{
+              position: 'absolute',
+              top: pct(y - CROP_LINE_WIDTH / 2, paperH),
+              height: thick(CROP_LINE_WIDTH, paperH),
+              left: '0%',
+              width: pct(left0, paperW),
+              backgroundColor: red
+            }}
+          />,
+          <div
+            key={`ch-right-${i}`}
+            style={{
+              position: 'absolute',
+              top: pct(y - CROP_LINE_WIDTH / 2, paperH),
+              height: thick(CROP_LINE_WIDTH, paperH),
+              left: pct(right3, paperW),
+              width: pct(paperW - right3, paperW),
+              backgroundColor: red
+            }}
+          />
+        ])}
+      </>
+    );
   };
 
   return (
@@ -59,10 +218,10 @@ const SheetPreviewModal: React.FC<SheetPreviewModalProps> = ({
           <div>
             <h2 className="text-2xl font-bold text-gray-900">Vista Previa de Hojas</h2>
             <p className="text-sm text-gray-600 mt-1">
-              {orderedCards.length} cartas en {totalSheets} {totalSheets === 1 ? 'hoja' : 'hojas'}
+              {totalCards} cartas en {pages.length} {pages.length === 1 ? 'hoja' : 'hojas'}
               {includeCardBack && (
                 <span className="ml-2 text-blue-600 font-semibold">
-                  → {totalPDFPages} páginas PDF (frente + reverso)
+                  → {sides.length} páginas PDF (frente + reverso)
                 </span>
               )}
             </p>
@@ -77,74 +236,49 @@ const SheetPreviewModal: React.FC<SheetPreviewModalProps> = ({
 
         {/* Content */}
         <div className="flex-1 overflow-y-auto p-8">
-          {/* Sheet Grid 3x3 */}
-          <div className="mb-8">
-            <div className="inline-block border-4 border-gray-800 p-4 bg-white">
-              <div className={`grid grid-cols-3 gap-3 p-3 ${vinylMode ? 'bg-white' : 'bg-gray-100'}`}>
-                {currentSheetCards.map((card, idx) => (
-                  <div
-                    key={idx}
-                    className="aspect-[63/88] bg-white rounded border border-gray-300 overflow-hidden group relative shadow"
-                    style={vinylMode ? {
-                      backgroundImage: 'conic-gradient(#e5e7eb 25%, #ffffff 0 50%, #e5e7eb 0 75%, #ffffff 0)',
-                      backgroundSize: '16px 16px'
-                    } : undefined}
-                  >
-                    {card ? (
-                      <>
-                        {/* Zoom is masked to the cell, same as the printed card slot */}
-                        <img
-                          src={card.dataUrl}
-                          alt={card.name}
-                          className="w-full h-full object-fill"
-                          style={
-                            card.printZoom
-                              ? { transform: `scale(${PRINT_ZOOM.x}, ${PRINT_ZOOM.y})` }
-                              : undefined
-                          }
-                        />
-                        {/* Name tooltip on hover */}
-                        <div className="absolute inset-0 bg-black/70 opacity-0 group-hover:opacity-100 transition-opacity flex items-end justify-start p-2">
-                          <p className="text-white text-xs font-semibold">
-                            {card.name}
-                          </p>
-                        </div>
-                      </>
-                    ) : (
-                      <div className="w-full h-full flex items-center justify-center text-gray-400 bg-gray-50">
-                        <span className="text-xs">Vacío</span>
-                      </div>
-                    )}
-                  </div>
-                ))}
+          <div className="mb-8 flex justify-center">
+            {isLoading || !current ? (
+              <div className="w-full max-w-md py-24 text-center text-gray-500">
+                {isLoading ? 'Preparando vista previa…' : 'No hay cartas para imprimir'}
               </div>
-            </div>
+            ) : (
+              <div
+                className="relative bg-white shadow border border-gray-300 w-full"
+                style={{ maxWidth: 460, aspectRatio: `${paperW} / ${paperH}` }}
+              >
+                {renderCards()}
+                {renderGuides()}
+              </div>
+            )}
           </div>
 
           {/* Navigation and Controls */}
           <div className="flex flex-col gap-6">
-            {/* Sheet Navigation */}
             <div className="flex items-center justify-center gap-6">
               <button
-                onClick={handlePrevPage}
-                disabled={currentPage === 0}
+                onClick={() => setCurrentIndex(Math.max(0, idx - 1))}
+                disabled={idx === 0}
                 className="p-2 rounded-lg bg-gray-200 text-gray-700 hover:bg-gray-300 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
               >
                 <ChevronLeft size={24} />
               </button>
 
               <div className="text-center min-w-48">
-                <p className="text-lg font-semibold text-gray-900">
-                  Hoja {currentPage + 1} de {totalSheets}
-                </p>
-                <p className="text-xs text-gray-500">
-                  Cartas: {currentPage * cardsPerSheet + 1} - {Math.min((currentPage + 1) * cardsPerSheet, orderedCards.length)}
-                </p>
+                {current && (
+                  <>
+                    <p className="text-lg font-semibold text-gray-900">
+                      Página {idx + 1} de {sides.length}
+                    </p>
+                    <p className="text-xs text-gray-500">
+                      {current.side === 'front' ? 'Frente' : 'Reverso'} · Hoja {pages.indexOf(current.page) + 1} de {pages.length}
+                    </p>
+                  </>
+                )}
               </div>
 
               <button
-                onClick={handleNextPage}
-                disabled={currentPage === totalSheets - 1}
+                onClick={() => setCurrentIndex(Math.min(sides.length - 1, idx + 1))}
+                disabled={idx >= sides.length - 1}
                 className="p-2 rounded-lg bg-gray-200 text-gray-700 hover:bg-gray-300 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
               >
                 <ChevronRight size={24} />

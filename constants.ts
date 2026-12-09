@@ -63,7 +63,3 @@ export const MARGIN = getMargins('a4');
 export const MM_TO_PX = 3.7795275591; // Approximation for preview rendering
 export const CROP_MARK_SIZE = 5; // Length of crop marks in mm
 
-
-// Vinyl (transparent film) mode: gap between cards, in mm. Cut lines sit in the centre of each gap.
-export const VINYL_GAP = 3;
-export const VINYL_CUT_LINE_WIDTH = 0.3;
