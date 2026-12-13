@@ -83,6 +83,14 @@ const App: React.FC = () => {
   const [showPrintWorkflowInfo, setShowPrintWorkflowInfo] = useState(false);
   const [includeCardBack, setIncludeCardBack] = useState(false);
   const [vinylMode, setVinylMode] = useState(false);
+  // Gallery cards per row on desktop (phones always show 2)
+  const [galleryColumns, setGalleryColumns] = useState<3 | 4 | 5>(4);
+  // Full class names so Tailwind includes them
+  const galleryGridCols: Record<3 | 4 | 5, string> = {
+    3: 'md:grid-cols-3',
+    4: 'md:grid-cols-4',
+    5: 'md:grid-cols-5'
+  };
 
   const scaleX = useMemo(() => {
     if (!useCompensation) return 1.0;
@@ -735,20 +743,37 @@ const App: React.FC = () => {
                 )}
 
                 {/* Gallery Info */}
-                <div>
-                  <h2 className="text-xl sm:text-2xl font-black text-white mb-2">Tu Galería</h2>
-                  <p className="text-xs sm:text-sm text-slate-400">
-                    {filteredGalleryCards.length} {filteredGalleryCards.length === 1 ? 'carta' : 'cartas'} de {cards.length}
-                  </p>
+                <div className="flex flex-wrap items-end justify-between gap-3">
+                  <div>
+                    <h2 className="text-xl sm:text-2xl font-black text-white mb-2">Tu Galería</h2>
+                    <p className="text-xs sm:text-sm text-slate-400">
+                      {filteredGalleryCards.length} {filteredGalleryCards.length === 1 ? 'carta' : 'cartas'} de {cards.length}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1 bg-slate-900/60 border border-blue-500/20 rounded-lg p-1" role="group" aria-label="Cartas por fila">
+                    <span className="text-xs text-slate-400 px-2 hidden sm:inline">Por fila:</span>
+                    {([3, 4, 5] as const).map((n) => (
+                      <button
+                        key={n}
+                        onClick={() => setGalleryColumns(n)}
+                        aria-pressed={galleryColumns === n}
+                        className={`px-3 py-1 text-xs font-bold rounded-md transition-colors ${
+                          galleryColumns === n ? 'bg-blue-600 text-white' : 'text-slate-300 hover:bg-slate-800'
+                        }`}
+                      >
+                        {n}
+                      </button>
+                    ))}
+                  </div>
                 </div>
 
-                {/* Gallery Grid - 3x3 Album View */}
+                {/* Gallery Grid - cards per row chosen above (2 on phones) */}
                 {filteredGalleryCards.length === 0 ? (
                   <div className="text-center py-12 bg-slate-900/30 rounded-xl border border-blue-500/20">
                     <p className="text-slate-400">No hay cartas que coincidan con los filtros</p>
                   </div>
                 ) : (
-                  <div className="grid grid-cols-2 md:grid-cols-3 gap-3 sm:gap-4 md:gap-6">
+                  <div className={`grid grid-cols-2 gap-3 sm:gap-4 md:gap-6 ${galleryGridCols[galleryColumns]}`}>
                     {filteredGalleryCards.map((card) => (
                       <div key={card.id}>
                         <div
