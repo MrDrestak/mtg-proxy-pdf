@@ -85,7 +85,7 @@ const SheetPreviewModal: React.FC<SheetPreviewModalProps> = ({
             key={`back-${i}`}
             src={CARD_BACK_URL}
             alt=""
-            style={{ position: 'absolute', ...box, objectFit: 'fill' }}
+            style={{ position: 'absolute', ...box, objectFit: 'fill', maxWidth: 'none' }}
           />
         );
       }
@@ -112,6 +112,7 @@ const SheetPreviewModal: React.FC<SheetPreviewModalProps> = ({
               top: pct(img.y - slot.y, slot.h),
               width: pct(img.w, slot.w),
               height: pct(img.h, slot.h),
+              maxWidth: 'none', // Tailwind's img reset would clamp the zoomed width and shift it off-center
               objectFit: 'fill'
             }}
           />
