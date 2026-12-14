@@ -1,7 +1,7 @@
 import React, { useState, useCallback, useMemo, useEffect } from 'react';
 import { Upload, Trash2, Layout, Info, FileText, List, Lock, ChevronDown } from 'lucide-react';
 import { v4 as uuidv4 } from 'uuid';
-import { CardImage, PageLayout, CardColor, SearchResult } from './types';
+import { CardImage, PageLayout, CardColor, SearchResult, ConflictCandidate } from './types';
 import { GRID, MM_TO_PX, PaperFormat, PAPER_SIZES } from './constants';
 import CardPreview from './components/CardPreview';
 import GalleryCard from './components/GalleryCard';
@@ -13,6 +13,7 @@ import WishlistCart from './components/WishlistCart';
 import GalleryFilters from './components/GalleryFilters';
 import PrintCardSelector from './components/PrintCardSelector';
 import SearchSummaryModal from './components/SearchSummaryModal';
+import ConflictResolverModal from './components/ConflictResolverModal';
 import CardManagerPopup from './components/CardManagerPopup';
 import SheetPreviewModal from './components/SheetPreviewModal';
 import FileValidationModal from './components/FileValidationModal';
@@ -23,7 +24,10 @@ import { prepareVinylPages } from './services/vinylPdfGenerator';
 import { generateSVG } from './services/svgGenerator';
 import { processCardImageWithBlackCorners, ImageProcessOptions } from './services/imageProcessor';
 import { processMultipleImageFiles, openFilePickerDialog } from './services/fileHandler';
-import { folderSearchCards, parseCardNamesList } from './services/folderSearch';
+import { folderSearchCards, parseCardNamesList, parseCardName, loadCardFromFile } from './services/folderSearch';
+
+// Stable empty map so the conflict modal doesn't reset its choices on every render
+const NO_CONFLICTS: { [cardLine: string]: ConflictCandidate[] } = {};
 import { useSupabaseCards } from './hooks/useSupabaseCards';
 import { useWatermarkSettings } from './hooks/useWatermarkSettings';
 
@@ -73,6 +77,8 @@ const App: React.FC = () => {
   const [printCardsOrder, setPrintCardsOrder] = useState<number[]>([]);
   const [searchSummary, setSearchSummary] = useState<any>(null);
   const [showSearchSummary, setShowSearchSummary] = useState(false);
+  // Search result waiting for the user to pick versions
+  const [pendingSearch, setPendingSearch] = useState<SearchResult | null>(null);
   const [showCardManager, setShowCardManager] = useState(false);
   const [showSheetPreview, setShowSheetPreview] = useState(false);
   const [fileValidationResult, setFileValidationResult] = useState<any>(null);
@@ -544,16 +550,45 @@ const App: React.FC = () => {
       };
 
       const result = await folderSearchCards(cardNames, dirHandle, onSearchProgress, fixRoundedCorners);
-
-      // Show search summary
-      setSearchSummary(result);
-      setShowSearchSummary(true);
       setShowFolderSearch(false);
+
+      if (result.conflictCandidates && Object.keys(result.conflictCandidates).length > 0) {
+        // Ask which version to use first; the summary is shown after
+        setPendingSearch(result);
+      } else {
+        setSearchSummary(result);
+        setShowSearchSummary(true);
+      }
     } catch (err) {
       console.error('Folder search error:', err);
     } finally {
       setIsFolderSearching(false);
     }
+  };
+
+  // Load the versions the user picked. Lines left out stay in "conflicts" for the summary.
+  const handleResolveConflicts = async (choices: { [cardLine: string]: ConflictCandidate }) => {
+    if (!pendingSearch) return;
+    const found = [...pendingSearch.found];
+    const notFound = [...pendingSearch.notFound];
+    const conflicts = { ...pendingSearch.conflicts };
+
+    for (const [line, candidate] of Object.entries(choices)) {
+      const { base } = parseCardName(line);
+      try {
+        found.push(await loadCardFromFile(
+          candidate.dirHandle, candidate.filename, candidate.path, base, candidate.nickname, fixRoundedCorners
+        ));
+      } catch (err) {
+        console.error(`Error loading chosen version for ${line}:`, err);
+        notFound.push(line);
+      }
+      delete conflicts[line];
+    }
+
+    setSearchSummary({ ...pendingSearch, found, notFound, conflicts, conflictCandidates: {} });
+    setPendingSearch(null);
+    setShowSearchSummary(true);
   };
 
   const handleAcceptSearchResults = () => {
@@ -1142,6 +1177,13 @@ const App: React.FC = () => {
         isVisible={showFileValidation}
         onClose={handleCloseFileValidation}
         onConfirm={handleConfirmFileValidation}
+      />
+
+      <ConflictResolverModal
+        isVisible={pendingSearch !== null}
+        conflicts={pendingSearch?.conflictCandidates ?? NO_CONFLICTS}
+        onConfirm={handleResolveConflicts}
+        onSkip={() => handleResolveConflicts({})}
       />
 
       <SearchSummaryModal

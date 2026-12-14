@@ -17,12 +17,24 @@ export interface CardImage {
   printZoom?: boolean;  // Print tab only: draw the front image 10% larger, centered
 }
 
+// One file that could satisfy a card line when several versions exist (e.g. different nicknames)
+export interface ConflictCandidate {
+  filename: string;
+  path: string;
+  nickname: string;     // '' when the file has no [nickname]
+  dirHandle: any;       // FileSystemDirectoryHandle
+}
+
 export interface SearchResult {
   processed: number;                    // Total nombres en textarea
   found: CardImage[];                   // ✓ Encontradas
   notFound: string[];                   // ✗ No encontradas
   conflicts: {
-    [cardName: string]: string[]        // ⚠️ 2+ rutas (SKIP, solo aviso)
+    [cardName: string]: string[]        // ⚠️ 2+ rutas sin resolver (solo aviso si no se elige)
+  };
+  // Versions the user must choose between, keyed by the card line
+  conflictCandidates?: {
+    [cardName: string]: ConflictCandidate[]
   };
 }
 

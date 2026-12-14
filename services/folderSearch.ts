@@ -1,4 +1,4 @@
-import { CardImage, SearchResult } from '../types';
+import { CardImage, SearchResult, ConflictCandidate } from '../types';
 import { v4 as uuidv4 } from 'uuid';
 import { processCardImageWithBlackCorners } from './imageProcessor';
 
@@ -8,10 +8,22 @@ import { processCardImageWithBlackCorners } from './imageProcessor';
 const SUPPORTED_EXTENSIONS = ['.jpg', '.jpeg', '.png', '.gif', '.webp'];
 
 /**
- * Extracts the filename without extension
+ * Splits "Name [Nickname]" into its base name and nickname.
+ * Used for list lines and for file names alike.
  */
-function getFilenameStem(fullPath: string): string {
-  const filename = fullPath.split('/').pop() || '';
+export function parseCardName(text: string): { base: string; nickname: string } {
+  const trimmed = text.trim();
+  const match = trimmed.match(/^(.*?)\s*\[([^\]]*)\]\s*$/);
+  if (match) {
+    return { base: match[1].trim(), nickname: match[2].trim() };
+  }
+  return { base: trimmed, nickname: '' };
+}
+
+/**
+ * Filename without its extension
+ */
+function getFilenameStem(filename: string): string {
   return filename.replace(/\.[^/.]+$/, '');
 }
 
@@ -23,20 +35,73 @@ function isSupportedImageFile(filename: string): boolean {
   return SUPPORTED_EXTENSIONS.includes(ext);
 }
 
+interface FileEntry {
+  filename: string;
+  path: string;
+  dirHandle: any;
+  base: string;      // name without extension or [nickname]
+  nickname: string;
+}
+
 /**
- * Performs a recursive folder search for card images matching a list of card names
- * Uses File System Access API with DirectoryHandle
+ * Reads a file from the folder as a data URL
+ */
+export async function readFileDataUrl(dirHandle: any, filename: string): Promise<string> {
+  const fileHandle = await dirHandle.getFileHandle(filename);
+  const file = await fileHandle.getFile();
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as string);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+}
+
+/**
+ * Builds a processed CardImage from a file in the folder
+ */
+export async function loadCardFromFile(
+  dirHandle: any,
+  filename: string,
+  path: string,
+  name: string,
+  nickname: string,
+  fixCorners: boolean = true
+): Promise<CardImage> {
+  const dataUrl = await readFileDataUrl(dirHandle, filename);
+  const processedDataUrl = await processCardImageWithBlackCorners(dataUrl, {
+    fixWhiteCorners: fixCorners,
+    foilMode: false,
+    deepBlackThreshold: 0,
+    boostContrast: false
+  });
+  return {
+    id: uuidv4(),
+    name,
+    nickname: nickname || undefined,
+    dataUrl: processedDataUrl,
+    originalDataUrl: dataUrl,
+    createdAt: new Date(),
+    sourcePath: path
+  };
+}
+
+/**
+ * Recursive folder search for card images matching a list of card names.
  *
- * Parameters:
- * - cardNames: Array of card names to search for (one per line from textarea)
- * - dirHandle: FileSystemDirectoryHandle from showDirectoryPicker()
- * - onProgress: Optional callback to report search progress (current, total)
+ * Matching (case-insensitive):
+ * - Files are grouped by base name. Extension and "[Nickname]" are ignored for grouping,
+ *   so "Moonshaker Cavalry.jpg", "Moonshaker Cavalry.png" and "Moonshaker Cavalry [Gallantmon].jpg"
+ *   all belong to the card "Moonshaker Cavalry".
+ * - A list line "Name [Nickname]" prefers the file with that exact nickname.
+ * - One distinct version is used directly. Several distinct versions go to conflictCandidates
+ *   so the user can choose one.
  *
  * Returns SearchResult with:
- * - processed: Total card names from input
- * - found: Cards with images successfully located
- * - notFound: Card names with no matching files
- * - conflicts: Card names → array of multiple file paths (user must resolve)
+ * - processed: total card lines
+ * - found: cards located and processed (nickname taken from the file)
+ * - notFound: lines with no matching file
+ * - conflicts / conflictCandidates: lines with more than one distinct version
  */
 export async function folderSearchCards(
   cardNames: string[],
@@ -48,15 +113,13 @@ export async function folderSearchCards(
     processed: cardNames.length,
     found: [],
     notFound: [],
-    conflicts: {}
+    conflicts: {},
+    conflictCandidates: {}
   };
 
-  // Map: card name (lowercase) -> array of {filename, dirHandle}
-  const cardFileMap = new Map<string, Array<{filename: string, dirHandle: any, path: string}>>();
+  // Map: base name (lowercase) -> files
+  const fileIndex = new Map<string, FileEntry[]>();
 
-  /**
-   * Recursively search folder and its subfolders using DirectoryHandle
-   */
   async function recursiveSearch(currentHandle: any, currentPath: string = '', maxDepth: number = 10): Promise<void> {
     if (maxDepth <= 0) return;
 
@@ -64,20 +127,21 @@ export async function folderSearchCards(
       for await (const entry of currentHandle.values()) {
         const fullPath = currentPath ? `${currentPath}/${entry.name}` : entry.name;
 
-        // If it's an image file, extract stem and track it
         if (entry.kind === 'file' && isSupportedImageFile(entry.name)) {
-          const stem = getFilenameStem(entry.name).toLowerCase();
-          if (!cardFileMap.has(stem)) {
-            cardFileMap.set(stem, []);
+          const parsed = parseCardName(getFilenameStem(entry.name));
+          const key = parsed.base.toLowerCase();
+          if (!fileIndex.has(key)) {
+            fileIndex.set(key, []);
           }
-          cardFileMap.get(stem)!.push({
+          fileIndex.get(key)!.push({
             filename: entry.name,
+            path: fullPath,
             dirHandle: currentHandle,
-            path: fullPath
+            base: parsed.base,
+            nickname: parsed.nickname
           });
         }
 
-        // Recursively search subdirectories
         if (entry.kind === 'directory') {
           try {
             const subHandle = await currentHandle.getDirectoryHandle(entry.name);
@@ -93,69 +157,54 @@ export async function folderSearchCards(
   }
 
   try {
-    // Start recursive search from root handle
     await recursiveSearch(dirHandle);
 
-    // Now match card names against found files
     for (let i = 0; i < cardNames.length; i++) {
-      const cardName = cardNames[i];
-      const searchKey = cardName.toLowerCase().trim();
-
+      const line = cardNames[i];
       if (onProgress) {
         onProgress(i, cardNames.length);
       }
 
-      if (!searchKey) continue;
+      const wanted = parseCardName(line);
+      if (!wanted.base) continue;
 
-      const foundFiles = cardFileMap.get(searchKey);
+      const all = fileIndex.get(wanted.base.toLowerCase()) || [];
+      if (all.length === 0) {
+        result.notFound.push(line);
+        continue;
+      }
 
-      if (!foundFiles || foundFiles.length === 0) {
-        // Card not found
-        result.notFound.push(cardName);
-      } else if (foundFiles.length === 1) {
-        // Exactly one match - process it
+      // Prefer the exact nickname from the list line when it exists
+      const exact = wanted.nickname
+        ? all.filter(f => f.nickname.toLowerCase() === wanted.nickname.toLowerCase())
+        : [];
+      const candidates = exact.length > 0 ? exact : all;
+
+      // Distinct versions = distinct nicknames. Same nickname in another extension counts as one.
+      const distinctNicks = new Set(candidates.map(f => f.nickname.toLowerCase()));
+
+      if (distinctNicks.size === 1) {
+        const file = candidates[0];
         try {
-          const fileInfo = foundFiles[0];
-          const fileHandle = await fileInfo.dirHandle.getFileHandle(fileInfo.filename);
-          const file = await fileHandle.getFile();
-
-          // Convert file to data URL
-          const dataUrl = await new Promise<string>((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onload = () => resolve(reader.result as string);
-            reader.onerror = () => reject(reader.error);
-            reader.readAsDataURL(file);
-          });
-
-          // Process image with black corners
-          const processedDataUrl = await processCardImageWithBlackCorners(dataUrl, {
-            fixWhiteCorners: fixCorners,
-            foilMode: false,
-            deepBlackThreshold: 0,
-            boostContrast: false
-          });
-
-          const card: CardImage = {
-            id: uuidv4(),
-            name: cardName,
-            dataUrl: processedDataUrl,
-            originalDataUrl: dataUrl,
-            createdAt: new Date(),
-            sourcePath: fileInfo.path
-          };
-
+          const card = await loadCardFromFile(
+            file.dirHandle, file.filename, file.path, wanted.base, file.nickname, fixCorners
+          );
           result.found.push(card);
         } catch (err) {
-          console.error(`Error processing card ${cardName}:`, err);
-          result.notFound.push(cardName);
+          console.error(`Error processing card ${line}:`, err);
+          result.notFound.push(line);
         }
       } else {
-        // Multiple matches - record as conflict
-        result.conflicts[cardName] = foundFiles.map(f => f.path);
+        result.conflicts[line] = candidates.map(f => f.path);
+        result.conflictCandidates![line] = candidates.map<ConflictCandidate>(f => ({
+          filename: f.filename,
+          path: f.path,
+          nickname: f.nickname,
+          dirHandle: f.dirHandle
+        }));
       }
     }
 
-    // Final progress update
     if (onProgress) {
       onProgress(cardNames.length, cardNames.length);
     }
